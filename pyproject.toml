@@ -1,0 +1,19 @@
+[project]
+name = "sopt-connector"
+version = "0.1.0"
+description = "SOPT/CTP 股票期权仿真接口连通性测试程序"
+requires-python = ">=3.13"
+dependencies = [
+    "openctp-ctpopt==3.7.3.1",
+    "python-dotenv>=1.0",
+    "pyyaml>=6.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
