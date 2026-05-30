@@ -60,11 +60,21 @@ class SOPTConsole(cmd.Cmd):
     # --- 交易命令 ---
     def do_order_test(self, arg):
         """测试限价委托: order-test <InstrumentID> <buy/sell> <open/close> <price> <volume>"""
-        print(f"[ORDER] 测试委托: {arg} (TODO)")
+        from sopt_connector.commands.parser import parse_order_test
+        parsed = parse_order_test(arg)
+        if parsed is None:
+            print("用法: order-test <InstrumentID> <buy/sell> <open/close> <price> <volume>")
+            return
+        handlers.handle_order_test(parsed, self.config, self.trade_session, self.trade_logger)
 
     def do_cancel(self, arg):
         """撤单: cancel <order-reference>"""
-        print(f"[ORDER] 撤单: {arg} (TODO)")
+        from sopt_connector.commands.parser import parse_cancel
+        parsed = parse_cancel(arg)
+        if parsed is None:
+            print("用法: cancel <order-reference>")
+            return
+        handlers.handle_cancel(parsed, self.config, self.trade_session, self.trade_logger)
 
     # --- 重连命令 ---
     def do_reconnect_trade(self, arg):

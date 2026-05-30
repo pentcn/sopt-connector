@@ -63,3 +63,107 @@ def handle_unsubscribe(instrument_id, md_session, logger):
         return
     print(f"[MD] 退订: {instrument_id}")
     md_session.unsubscribe([instrument_id])
+
+
+def build_order_field(instrument_id, direction, offset, price, volume):
+    """构造 CThostFtdcInputOrderField。"""
+    from openctp_ctpopt import soptthosttraderapi
+
+    field = soptthosttraderapi.CThostFtdcInputOrderField()
+    field.InstrumentID = instrument_id
+    field.ExchangeID = "SSE"  # 默认，可根据 instrument_id 解析
+
+    field.Direction = (
+        soptthosttraderapi.THOST_FTDC_D_Buy
+        if direction == "buy"
+        else soptthosttraderapi.THOST_FTDC_D_Sell
+    )
+
+    offset_flag = (
+        soptthosttraderapi.THOST_FTDC_OF_Open
+        if offset == "open"
+        else soptthosttraderapi.THOST_FTDC_OF_Close
+    )
+    field.CombOffsetFlag = offset_flag
+
+    field.LimitPrice = price
+    field.VolumeTotalOriginal = volume
+    field.MinVolume = 1
+    field.OrderPriceType = soptthosttraderapi.THOST_FTDC_OPT_LimitPrice
+    field.ContingentCondition = soptthosttraderapi.THOST_FTDC_CC_Immediately
+    field.TimeCondition = soptthosttraderapi.THOST_FTDC_TC_GFD
+    field.VolumeCondition = soptthosttraderapi.THOST_FTDC_VC_AV
+    field.ForceCloseReason = soptthosttraderapi.THOST_FTDC_FCC_NotForceClose
+    field.IsAutoSuspend = 0
+    field.UserForceClose = 0
+
+    return field
+
+
+def handle_order_test(parsed, config, trade_session, logger):
+    """处理测试下单（带安全闸门）。"""
+    if not trade_session:
+        print("[ORDER] 交易未连接")
+        return
+
+    if not config.get("enable_trading", False):
+        print("[ORDER] 交易功能未启用（enable_trading=false）")
+        print("[ORDER] 如需测试，请设置 config.yaml enable_trading=true 后重启")
+        return
+
+    print(f"\n{'=' * 50}")
+    print(f"  委托参数:")
+    print(f"    合约:     {parsed['instrument_id']}")
+    print(f"    方向:     {parsed['direction']}")
+    print(f"    开平:     {parsed['offset']}")
+    print(f"    价格:     {parsed['price']}")
+    print(f"    数量:     {parsed['volume']}")
+    print(f"{'=' * 50}")
+    confirm = input("输入 CONFIRM 发送委托，其他任意键取消: ").strip()
+
+    if confirm != "CONFIRM":
+        print("[ORDER] 已取消")
+        return
+
+    field = build_order_field(
+        parsed["instrument_id"],
+        parsed["direction"],
+        parsed["offset"],
+        parsed["price"],
+        parsed["volume"],
+    )
+    result = trade_session.insert_order(field)
+    if result:
+        if "error" in result:
+            print(f"[ORDER] 委托失败: {result['error']}")
+        else:
+            ref = result.get("OrderRef", "")
+            status = result.get("OrderStatus", "")
+            print(f"[ORDER] 委托成功 OrderRef={ref} Status={status}")
+    else:
+        print("[ORDER] 未收到委托回报")
+
+
+def handle_cancel(parsed, config, trade_session, logger):
+    """处理撤单。"""
+    if not trade_session:
+        print("[ORDER] 交易未连接")
+        return
+
+    from openctp_ctpopt import soptthosttraderapi
+    field = soptthosttraderapi.CThostFtdcInputOrderActionField()
+    field.BrokerID = config["SOPT_BROKER_ID"]
+    field.InvestorID = config["SOPT_USER_ID"]
+    field.OrderRef = parsed["order_ref"]
+    field.FrontID = trade_session._spi.front_id
+    field.SessionID = trade_session._spi.session_id
+    field.ExchangeID = config.get("default_exchange_id", "SSE")
+    field.ActionFlag = soptthosttraderapi.THOST_FTDC_AF_Delete
+
+    print(f"[ORDER] 撤单 OrderRef={parsed['order_ref']} "
+          f"FrontID={field.FrontID} SessionID={field.SessionID}")
+    result = trade_session.cancel_order(field)
+    if result:
+        print(f"[ORDER] 撤单结果: {result}")
+    else:
+        print("[ORDER] 未收到撤单回报")
