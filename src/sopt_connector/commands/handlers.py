@@ -65,13 +65,13 @@ def handle_unsubscribe(instrument_id, md_session, logger):
     md_session.unsubscribe([instrument_id])
 
 
-def build_order_field(instrument_id, direction, offset, price, volume):
+def build_order_field(instrument_id, direction, offset, price, volume, exchange_id="SSE"):
     """构造 CThostFtdcInputOrderField。"""
     from openctp_ctpopt import soptthosttraderapi
 
     field = soptthosttraderapi.CThostFtdcInputOrderField()
     field.InstrumentID = instrument_id
-    field.ExchangeID = "SSE"  # 默认，可根据 instrument_id 解析
+    field.ExchangeID = exchange_id
 
     field.Direction = (
         soptthosttraderapi.THOST_FTDC_D_Buy
@@ -119,7 +119,11 @@ def handle_order_test(parsed, config, trade_session, logger):
     print(f"    价格:     {parsed['price']}")
     print(f"    数量:     {parsed['volume']}")
     print(f"{'=' * 50}")
-    confirm = input("输入 CONFIRM 发送委托，其他任意键取消: ").strip()
+    try:
+        confirm = input("输入 CONFIRM 发送委托，其他任意键取消: ").strip()
+    except EOFError:
+        print("\n[ORDER] 输入中断")
+        return
 
     if confirm != "CONFIRM":
         print("[ORDER] 已取消")
@@ -131,6 +135,7 @@ def handle_order_test(parsed, config, trade_session, logger):
         parsed["offset"],
         parsed["price"],
         parsed["volume"],
+        config.get("default_exchange_id", "SSE"),
     )
     result = trade_session.insert_order(field)
     if result:
@@ -155,6 +160,9 @@ def handle_cancel(parsed, config, trade_session, logger):
     field.BrokerID = config["SOPT_BROKER_ID"]
     field.InvestorID = config["SOPT_USER_ID"]
     field.OrderRef = parsed["order_ref"]
+    if not trade_session._spi:
+        print("[ORDER] 交易未完全初始化，无法撤单")
+        return
     field.FrontID = trade_session._spi.front_id
     field.SessionID = trade_session._spi.session_id
     field.ExchangeID = config.get("default_exchange_id", "SSE")

@@ -1,6 +1,5 @@
 import sys
 import cmd
-import signal
 from pathlib import Path
 
 from sopt_connector.config import load_config
@@ -139,6 +138,7 @@ class SOPTConsole(cmd.Cmd):
     def do_exit(self, arg):
         """退出程序"""
         print("正在退出...")
+        self.app_logger.info("程序退出", extra={"action": "shutdown"})
         self._shutdown()
         return True
 
@@ -194,14 +194,21 @@ def main():
 
             if trade_session.authenticate(timeout=config.get("request_timeout_seconds", 10)):
                 print("[TRADE] 认证成功")
+            else:
+                print("[TRADE] 认证失败")
 
             if trade_session.login(timeout=config.get("request_timeout_seconds", 10)):
                 print(f"[TRADE] 交易登录成功 FrontID={trade_session._spi.front_id}")
+            else:
+                print("[TRADE] 交易登录失败")
         else:
             print("[TRADE] 交易前置连接超时，查询命令不可用")
     except Exception as e:
         app_logger.error(f"交易初始化失败: {e}", extra={"action": "trade_init_fail"})
         print(f"[TRADE] 初始化失败: {e}")
+        if trade_session:
+            trade_session.release()
+        trade_session = None
 
     # 4. 连接行情前置
     md_session = None
@@ -221,11 +228,15 @@ def main():
 
             if md_session.login(timeout=config.get("request_timeout_seconds", 10)):
                 print("[MD] 行情登录成功")
+            else:
+                print("[MD] 行情登录失败")
         else:
             print("[MD] 行情前置连接超时，订阅命令不可用")
     except Exception as e:
         app_logger.error(f"行情初始化失败: {e}", extra={"action": "md_init_fail"})
         print(f"[MD] 初始化失败: {e}")
+        if md_session:
+            md_session.release()
         md_session = None
 
     # 5. 进入交互循环
@@ -238,9 +249,8 @@ def main():
         console.cmdloop()
     except KeyboardInterrupt:
         print("\n[APP] 收到 Ctrl+C，退出中...")
+        app_logger.info("程序退出", extra={"action": "shutdown"})
         console._shutdown()
-
-    app_logger.info("程序退出", extra={"action": "shutdown"})
 
 
 if __name__ == "__main__":

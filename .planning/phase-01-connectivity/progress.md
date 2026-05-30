@@ -15,4 +15,8 @@
   - 重连/重登命令
   - 联调验收：35 项 pytest 全部通过，程序启动/退出正常
 - 修复：`cli.py` 中 `_spi.on_tick` 注册在 `connect()` 前的 bug
+- 审查修复（第一轮）：15 项缺陷修复（converters.decode、market_data 字节编码、logging extra 字段、trade.py 竞态条件与队列隔离等）
+- 审查修复（第二轮）：10 项缺陷修复（subscribe/unsubscribe NameError、cancel_order 成功检测、查询队列竞态、守卫缺失、handler EOFError、fd 泄漏等）
+- 审查修复（第三轮）：15 项缺陷修复（cancel_order 不处理 error 类型、reconnect 异常路径崩溃、insert/cancel 返回格式不一致、共享队列污染、TOCTOU 竞态、error_info 线程安全、config null 穿透等）
+- 当前：共 35 项 pytest 全部通过，代码审查发现的 40 项缺陷全部关闭
 - 下一步：提供真实环境配置后进行手工联调验收测试

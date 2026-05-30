@@ -55,7 +55,10 @@ class MdSpi(soptthostmduserapi.CThostFtdcMdSpi):
                 self.tick_queue.pop(0)
         # 外部回调（用于日志记录）
         if self.on_tick:
-            self.on_tick(tick)
+            try:
+                self.on_tick(tick)
+            except Exception as e:
+                print(f"[MD] on_tick 回调异常: {e}")
 
     def get_recent_ticks(self, count=5):
         """获取最近 N 条 tick。"""
@@ -71,6 +74,7 @@ class MarketDataSession:
         self.logger = md_logger
         self._api: Optional[soptthostmduserapi.CThostFtdcMdApi] = None
         self._spi: Optional[MdSpi] = None
+        self._request_id = 0
         self.subscribed_instruments: list[str] = []  # 追踪已订阅合约，用于优雅退出
 
     def connect(self, timeout: int = 10) -> bool:
@@ -78,12 +82,18 @@ class MarketDataSession:
         front = self.config["SOPT_MD_FRONT"]
         self.logger.info("行情前置连接中", extra={"front": front, "action": "connect"})
 
+        if self._api:
+            self.release()
         self._api = soptthostmduserapi.CThostFtdcMdApi.CreateFtdcMdApi()
         self._spi = MdSpi()
         self._spi.on_disconnected = lambda r: print(f"[MD] 行情前置断开 reason={r}")
         self._api.RegisterSpi(self._spi)
         self._api.RegisterFront(front)
-        self._api.Init()
+        try:
+            self._api.Init()
+        except Exception:
+            self.release()
+            raise
 
         ok = self._spi.connected.wait(timeout=timeout)
         if ok:
@@ -95,7 +105,7 @@ class MarketDataSession:
     def login(self, timeout: int = 10) -> bool:
         """行情登录。"""
         self._spi.logged_in.clear()
-        self._request_id = getattr(self, '_request_id', 0) + 1
+        self._request_id += 1
 
         field = soptthostmduserapi.CThostFtdcReqUserLoginField()
         field.BrokerID = self.config["SOPT_BROKER_ID"]
@@ -113,37 +123,42 @@ class MarketDataSession:
 
     def subscribe(self, instrument_ids: list[str]) -> bool:
         """订阅合约行情。"""
-        if not self._api or not self._spi.logged_in.is_set():
+        if not self._api or not self._spi or not self._spi.logged_in.is_set():
             print("[MD] 行情未登录")
             return False
-        ids = instrument_ids[:]
-        self._api.SubscribeMarketData(ids)
-        self.subscribed_instruments.extend(ids)
-        self.logger.info("订阅行情", extra={"instruments": ids, "action": "subscribe"})
+        self._api.SubscribeMarketData(
+            [iid.encode() for iid in instrument_ids], len(instrument_ids)
+        )
+        self.subscribed_instruments.extend(instrument_ids)
+        self.logger.info("订阅行情", extra={"instruments": instrument_ids, "action": "subscribe"})
         return True
 
     def unsubscribe(self, instrument_ids: list[str]) -> bool:
         """退订合约行情。"""
-        if not self._api or not self._spi.logged_in.is_set():
+        if not self._api or not self._spi or not self._spi.logged_in.is_set():
             print("[MD] 行情未登录")
             return False
-        ids = instrument_ids[:]
-        self._api.UnSubscribeMarketData(ids)
-        for iid in ids:
+        self._api.UnSubscribeMarketData(
+            [iid.encode() for iid in instrument_ids], len(instrument_ids)
+        )
+        for iid in instrument_ids:
             if iid in self.subscribed_instruments:
                 self.subscribed_instruments.remove(iid)
-        self.logger.info("退订行情", extra={"instruments": ids, "action": "unsubscribe"})
+        self.logger.info("退订行情", extra={"instruments": instrument_ids, "action": "unsubscribe"})
         return True
 
     def unsubscribe_all(self):
         """退订所有已订阅合约。"""
-        if self.subscribed_instruments and self._api and self._spi.logged_in.is_set():
+        if self.subscribed_instruments and self._api and self._spi and self._spi.logged_in.is_set():
             print(f"[MD] 退订全部已订阅合约: {self.subscribed_instruments}")
-            self._api.UnSubscribeMarketData(self.subscribed_instruments[:])
+            self._api.UnSubscribeMarketData(
+                [iid.encode() for iid in self.subscribed_instruments], len(self.subscribed_instruments)
+            )
             self.subscribed_instruments.clear()
 
     def release(self):
         """释放行情 API 资源。"""
+        self.unsubscribe_all()
         if self._api:
             try:
                 self._api.RegisterSpi(None)

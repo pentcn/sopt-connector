@@ -10,7 +10,7 @@ def field_to_dict(obj, fields: list[str]) -> dict[str, Any]:
     for field in fields:
         value = getattr(obj, field, None)
         if isinstance(value, bytes):
-            value = value.decode("gbk")
+            value = value.decode("gbk", errors="replace")
         result[field] = value
     return result
 

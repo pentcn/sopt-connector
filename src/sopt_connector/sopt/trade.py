@@ -65,18 +65,24 @@ class TraderSpi(soptthosttraderapi.CThostFtdcTraderSpi):
     def OnRspQryInstrument(self, pInstrument, pRspInfo, nRequestID, bIsLast):
         if pRspInfo.ErrorID == 0:
             self.query_results.put(("instrument", field_to_dict(pInstrument, INSTRUMENT_FIELDS)))
+        else:
+            self.query_results.put(("error", ctp_error_info(pRspInfo.ErrorID, pRspInfo.ErrorMsg)))
         if bIsLast:
             self.query_results.put(("_done", None))
 
     def OnRspQryTradingAccount(self, pAccount, pRspInfo, nRequestID, bIsLast):
         if pRspInfo.ErrorID == 0:
             self.query_results.put(("account", field_to_dict(pAccount, ACCOUNT_FIELDS)))
+        else:
+            self.query_results.put(("error", ctp_error_info(pRspInfo.ErrorID, pRspInfo.ErrorMsg)))
         if bIsLast:
             self.query_results.put(("_done", None))
 
     def OnRspQryInvestorPosition(self, pPosition, pRspInfo, nRequestID, bIsLast):
         if pRspInfo.ErrorID == 0:
             self.query_results.put(("position", field_to_dict(pPosition, POSITION_FIELDS)))
+        else:
+            self.query_results.put(("error", ctp_error_info(pRspInfo.ErrorID, pRspInfo.ErrorMsg)))
         if bIsLast:
             self.query_results.put(("_done", None))
 
@@ -88,7 +94,9 @@ class TraderSpi(soptthosttraderapi.CThostFtdcTraderSpi):
         self.order_results.put(("rtn", field_to_dict(pOrder, ORDER_RTN_FIELDS)))
 
     def OnRspOrderAction(self, pOrderAction, pRspInfo, nRequestID, bIsLast):
-        if pRspInfo.ErrorID != 0:
+        if pRspInfo.ErrorID == 0:
+            self.order_results.put(("action_success", None))
+        else:
             self.order_results.put(("action_error", ctp_error_info(pRspInfo.ErrorID, pRspInfo.ErrorMsg)))
 
     def OnErrRtnOrderInsert(self, pInputOrder, pRspInfo):
@@ -113,13 +121,19 @@ class TradeSession:
         front = self.config["SOPT_TRADE_FRONT"]
         self.logger.info("交易前置连接中", extra={"front": front, "action": "connect"})
 
+        if self._api:
+            self.release()
         self._api = soptthosttraderapi.CThostFtdcTraderApi.CreateFtdcTraderApi()
         self._spi = TraderSpi()
         self._api.RegisterSpi(self._spi)
         self._api.RegisterFront(front)
         self._api.SubscribePrivateTopic(soptthosttraderapi.THOST_TERT_QUICK)
         self._api.SubscribePublicTopic(soptthosttraderapi.THOST_TERT_QUICK)
-        self._api.Init()
+        try:
+            self._api.Init()
+        except Exception:
+            self.release()
+            raise
 
         ok = self._spi.connected.wait(timeout=timeout)
         if ok:
@@ -172,10 +186,23 @@ class TradeSession:
             self.logger.info(f"交易登录失败: {err}", extra={"action": "login_fail", "error": str(err)})
         return ok
 
+    @staticmethod
+    def _drain_queue(q: queue.Queue):
+        """排空队列中的残留项。"""
+        while not q.empty():
+            try:
+                q.get_nowait()
+            except queue.Empty:
+                break
+
     def query_instruments(self, timeout: int = 15) -> list[dict]:
         """查询合约。超时时打印 request_id 和命令名。"""
+        if not self._spi or not self._spi.logged_in.is_set():
+            print("[QUERY] 交易未登录")
+            return []
         self._request_id += 1
         req_id = self._request_id
+        self._drain_queue(self._spi.query_results)
         field = soptthosttraderapi.CThostFtdcQryInstrumentField()
         self._api.ReqQryInstrument(field, req_id)
         results = self._collect_query("instrument", timeout)
@@ -185,8 +212,12 @@ class TradeSession:
 
     def query_account(self, timeout: int = 15) -> Optional[dict]:
         """查询资金。超时时打印 request_id。"""
+        if not self._spi or not self._spi.logged_in.is_set():
+            print("[QUERY] 交易未登录")
+            return None
         self._request_id += 1
         req_id = self._request_id
+        self._drain_queue(self._spi.query_results)
         field = soptthosttraderapi.CThostFtdcQryTradingAccountField()
         field.BrokerID = self.config["SOPT_BROKER_ID"]
         field.InvestorID = self.config["SOPT_USER_ID"]
@@ -198,8 +229,12 @@ class TradeSession:
 
     def query_position(self, timeout: int = 15) -> list[dict]:
         """查询持仓。超时时打印 request_id。"""
+        if not self._spi or not self._spi.logged_in.is_set():
+            print("[QUERY] 交易未登录")
+            return []
         self._request_id += 1
         req_id = self._request_id
+        self._drain_queue(self._spi.query_results)
         field = soptthosttraderapi.CThostFtdcQryInvestorPositionField()
         field.BrokerID = self.config["SOPT_BROKER_ID"]
         field.InvestorID = self.config["SOPT_USER_ID"]
@@ -219,6 +254,9 @@ class TradeSession:
                 item_type, data = self._spi.query_results.get(timeout=max(0.1, remaining))
                 if item_type == "_done":
                     break
+                if item_type == "error":
+                    print(f"[QUERY] 查询错误: {data}")
+                    continue
                 if item_type == expected_type:
                     results.append(data)
             except queue.Empty:
@@ -227,30 +265,53 @@ class TradeSession:
 
     def insert_order(self, order_field, timeout: int = 10) -> Optional[dict]:
         """发送委托。返回委托回报 dict 或 None。"""
+        if not self._spi or not self._spi.logged_in.is_set():
+            return {"error": "交易未登录"}
+        # 排空前一次操作的残留
+        self._drain_queue(self._spi.order_results)
         self._request_id += 1
-        self._api.ReqOrderInsert(order_field, self._request_id)
+        ret = self._api.ReqOrderInsert(order_field, self._request_id)
+        if ret != 0:
+            return {"error": f"发送委托失败: 返回值={ret}"}
 
-        try:
-            item_type, data = self._spi.order_results.get(timeout=timeout)
-            if item_type == "rtn":
-                return data
-            elif item_type == "error":
-                return {"error": data}
-        except queue.Empty:
-            return {"error": "超时: 未收到委托回报"}
-        return None
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            try:
+                remaining = deadline - time.monotonic()
+                item_type, data = self._spi.order_results.get(timeout=max(0.1, remaining))
+                if item_type == "rtn":
+                    return data
+                if item_type == "error":
+                    return {"error": data}
+            except queue.Empty:
+                break
+        return {"error": "超时: 未收到委托回报"}
 
     def cancel_order(self, cancel_field, timeout: int = 10) -> Optional[dict]:
         """撤单。返回撤单结果或 None。"""
+        if not self._spi or not self._spi.logged_in.is_set():
+            return {"error": "交易未登录"}
+        # 排空前一次操作的残留
+        self._drain_queue(self._spi.order_results)
         self._request_id += 1
-        self._api.ReqOrderAction(cancel_field, self._request_id)
+        ret = self._api.ReqOrderAction(cancel_field, self._request_id)
+        if ret != 0:
+            return {"error": f"发送撤单失败: 返回值={ret}"}
 
-        try:
-            item_type, data = self._spi.order_results.get(timeout=timeout)
-            return {"type": item_type, "data": data}
-        except queue.Empty:
-            return {"error": "超时: 未收到撤单回报"}
-        return None
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            try:
+                remaining = deadline - time.monotonic()
+                item_type, data = self._spi.order_results.get(timeout=max(0.1, remaining))
+                if item_type == "action_error":
+                    return {"type": item_type, "data": data}
+                if item_type == "action_success":
+                    return {"type": item_type, "data": None}
+                if item_type == "rtn":
+                    return {"type": item_type, "data": data}
+            except queue.Empty:
+                break
+        return {"error": "超时: 未收到撤单回报"}
 
     def release(self):
         """释放交易 API 资源。"""
