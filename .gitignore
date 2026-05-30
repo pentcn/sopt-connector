@@ -1,0 +1,13 @@
+# 环境变量（含敏感凭证）
+.env
+
+# 运行时日志
+logs/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# uv
+uv.lock
