@@ -208,16 +208,16 @@ def main():
     try:
         md_session = MarketDataSession(config, md_logger)
 
-        # 注册 tick 回调：记录到 md-events.log
-        md_session._spi.on_tick = lambda tick: md_logger.info(
-            "Tick", extra={"instrument": tick.get("InstrumentID"),
-                           "last_price": tick.get("LastPrice"),
-                           "volume": tick.get("Volume")}
-        )
-
         if md_session.connect(timeout=config.get("request_timeout_seconds", 10)):
             app_logger.info("行情前置已连接", extra={"action": "md_connected"})
             print("[MD] 行情前置连接成功")
+
+            # 注册 tick 回调：记录到 md-events.log（必须在 connect 后，此时 _spi 已创建）
+            md_session._spi.on_tick = lambda tick: md_logger.info(
+                "Tick", extra={"instrument": tick.get("InstrumentID"),
+                               "last_price": tick.get("LastPrice"),
+                               "volume": tick.get("Volume")}
+            )
 
             if md_session.login(timeout=config.get("request_timeout_seconds", 10)):
                 print("[MD] 行情登录成功")

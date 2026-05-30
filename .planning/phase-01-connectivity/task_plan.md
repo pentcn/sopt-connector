@@ -23,7 +23,7 @@
 
 ## 阶段状态
 
-设计方案已产出并通过审阅。实施计划已编写并审查通过（`docs/superpowers/plans/2026-05-30-sopt-connectivity-phase1.md`），12 个 Task 覆盖全部设计需求，待开始编码实现。
+✅ 已完成。所有 12 个 Task 已编码实现、通过审查并提交。35 项 pytest 全部通过，程序启动/退出验证正常。
 
 ## 成功标准
 
@@ -31,4 +31,4 @@
 
 ## 错误追踪
 
-暂无。
+- 实施阶段修复：`cli.py` 中 MD `on_tick` 回调注册在 `connect()` 之前导致 `_spi` 为 None。修复后移至 connect 成功块内。

@@ -12,5 +12,8 @@ __pycache__/
 # 包构建产物
 *.egg-info/
 
+# CTP API 运行时生成
+*.con
+
 # uv
 uv.lock
