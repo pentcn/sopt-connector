@@ -79,19 +79,61 @@ class SOPTConsole(cmd.Cmd):
     # --- 重连命令 ---
     def do_reconnect_trade(self, arg):
         """重新连接交易前置"""
-        print("[TRADE] 重连交易前置 (TODO)")
+        print("[TRADE] 正在重新连接交易前置...")
+        if self.trade_session:
+            self.trade_session.release()
+        from sopt_connector.sopt.trade import TradeSession
+        try:
+            self.trade_session = TradeSession(self.config, self.trade_logger)
+            if self.trade_session.connect(timeout=self.config.get("request_timeout_seconds", 10)):
+                print("[TRADE] 交易前置重连成功")
+                if self.trade_session.authenticate(timeout=self.config.get("request_timeout_seconds", 10)):
+                    print("[TRADE] 认证成功")
+                if self.trade_session.login(timeout=self.config.get("request_timeout_seconds", 10)):
+                    print(f"[TRADE] 交易登录成功")
+            else:
+                print("[TRADE] 重连超时")
+        except Exception as e:
+            print(f"[TRADE] 重连失败: {e}")
 
     def do_reconnect_md(self, arg):
         """重新连接行情前置"""
-        print("[MD] 重连行情前置 (TODO)")
+        print("[MD] 正在重新连接行情前置...")
+        if self.md_session:
+            self.md_session.release()
+        from sopt_connector.sopt.market_data import MarketDataSession
+        try:
+            self.md_session = MarketDataSession(self.config, self.md_logger)
+            if self.md_session.connect(timeout=self.config.get("request_timeout_seconds", 10)):
+                print("[MD] 行情前置重连成功")
+                if self.md_session.login(timeout=self.config.get("request_timeout_seconds", 10)):
+                    print("[MD] 行情登录成功")
+            else:
+                print("[MD] 重连超时")
+        except Exception as e:
+            print(f"[MD] 重连失败: {e}")
 
     def do_relogin_trade(self, arg):
         """重新登录交易"""
-        print("[TRADE] 重登交易 (TODO)")
+        if not self.trade_session:
+            print("[TRADE] 交易未连接，请先 reconnect-trade")
+            return
+        print("[TRADE] 正在重新登录...")
+        if self.trade_session.login(timeout=self.config.get("request_timeout_seconds", 10)):
+            print("[TRADE] 交易重登成功")
+        else:
+            print("[TRADE] 重登失败")
 
     def do_relogin_md(self, arg):
         """重新登录行情"""
-        print("[MD] 重登行情 (TODO)")
+        if not self.md_session:
+            print("[MD] 行情未连接，请先 reconnect-md")
+            return
+        print("[MD] 正在重新登录...")
+        if self.md_session.login(timeout=self.config.get("request_timeout_seconds", 10)):
+            print("[MD] 行情重登成功")
+        else:
+            print("[MD] 重登失败")
 
     # --- 退出 ---
     def do_exit(self, arg):
