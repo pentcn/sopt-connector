@@ -1,0 +1,6 @@
+# SOPT 测试终端非敏感配置
+log_level: INFO
+log_dir: logs
+enable_trading: false
+default_exchange_id: SSE
+request_timeout_seconds: 10
