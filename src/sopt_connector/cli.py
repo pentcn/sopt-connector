@@ -24,6 +24,10 @@ class SOPTConsole(cmd.Cmd):
         self.trade_session = trade_session
         self.md_session = md_session
 
+    def parseline(self, line):
+        """将连字符转为下划线，使 query-instruments 映射到 do_query_instruments。"""
+        return super().parseline(line.replace("-", "_"))
+
     # --- 查询命令 ---
     def do_query_instruments(self, arg):
         """查询合约列表"""
