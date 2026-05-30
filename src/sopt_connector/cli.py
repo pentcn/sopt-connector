@@ -7,6 +7,7 @@ from sopt_connector.config import load_config
 from sopt_connector.logging_setup import setup_logging
 from sopt_connector.commands import handlers
 from sopt_connector.sopt.trade import TradeSession
+from sopt_connector.sopt.market_data import MarketDataSession
 
 
 class SOPTConsole(cmd.Cmd):
@@ -150,8 +151,30 @@ def main():
         app_logger.error(f"交易初始化失败: {e}", extra={"action": "trade_init_fail"})
         print(f"[TRADE] 初始化失败: {e}")
 
-    # 4. 连接行情前置 (Task 9 后完成)
+    # 4. 连接行情前置
     md_session = None
+    try:
+        md_session = MarketDataSession(config, md_logger)
+
+        # 注册 tick 回调：记录到 md-events.log
+        md_session._spi.on_tick = lambda tick: md_logger.info(
+            "Tick", extra={"instrument": tick.get("InstrumentID"),
+                           "last_price": tick.get("LastPrice"),
+                           "volume": tick.get("Volume")}
+        )
+
+        if md_session.connect(timeout=config.get("request_timeout_seconds", 10)):
+            app_logger.info("行情前置已连接", extra={"action": "md_connected"})
+            print("[MD] 行情前置连接成功")
+
+            if md_session.login(timeout=config.get("request_timeout_seconds", 10)):
+                print("[MD] 行情登录成功")
+        else:
+            print("[MD] 行情前置连接超时，订阅命令不可用")
+    except Exception as e:
+        app_logger.error(f"行情初始化失败: {e}", extra={"action": "md_init_fail"})
+        print(f"[MD] 初始化失败: {e}")
+        md_session = None
 
     # 5. 进入交互循环
     console = SOPTConsole(
