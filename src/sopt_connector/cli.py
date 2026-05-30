@@ -5,6 +5,8 @@ from pathlib import Path
 
 from sopt_connector.config import load_config
 from sopt_connector.logging_setup import setup_logging
+from sopt_connector.commands import handlers
+from sopt_connector.sopt.trade import TradeSession
 
 
 class SOPTConsole(cmd.Cmd):
@@ -13,36 +15,46 @@ class SOPTConsole(cmd.Cmd):
     intro = "=" * 50 + "\n  SOPT/CTP 股票期权仿真接口测试终端 v0.1\n" + "=" * 50
     prompt = "sopt> "
 
-    def __init__(self, config, trade_logger, md_logger, app_logger):
+    def __init__(self, config, trade_logger, md_logger, app_logger, trade_session=None, md_session=None):
         super().__init__()
         self.config = config
         self.trade_logger = trade_logger
         self.md_logger = md_logger
         self.app_logger = app_logger
-        self.trade_session = None  # Task 7 后赋值
-        self.md_session = None     # Task 9 后赋值
+        self.trade_session = trade_session
+        self.md_session = md_session
 
     # --- 查询命令 ---
     def do_query_instruments(self, arg):
         """查询合约列表"""
-        print("[QUERY] 查询合约 (TODO)")
+        handlers.handle_query_instruments(self.trade_session, self.trade_logger)
 
     def do_query_account(self, arg):
         """查询资金账户"""
-        print("[QUERY] 查询资金 (TODO)")
+        handlers.handle_query_account(self.trade_session, self.trade_logger)
 
     def do_query_position(self, arg):
         """查询持仓"""
-        print("[QUERY] 查询持仓 (TODO)")
+        handlers.handle_query_position(self.trade_session, self.trade_logger)
 
     # --- 行情命令 ---
     def do_subscribe(self, arg):
         """订阅行情: subscribe <InstrumentID>"""
-        print(f"[MD] 订阅行情: {arg} (TODO)")
+        from sopt_connector.commands.parser import parse_subscribe
+        parsed = parse_subscribe(arg)
+        if parsed is None:
+            print("用法: subscribe <InstrumentID>")
+            return
+        handlers.handle_subscribe(parsed["instrument_id"], self.md_session, self.md_logger)
 
     def do_unsubscribe(self, arg):
         """退订行情: unsubscribe <InstrumentID>"""
-        print(f"[MD] 退订行情: {arg} (TODO)")
+        from sopt_connector.commands.parser import parse_unsubscribe
+        parsed = parse_unsubscribe(arg)
+        if parsed is None:
+            print("用法: unsubscribe <InstrumentID>")
+            return
+        handlers.handle_unsubscribe(parsed["instrument_id"], self.md_session, self.md_logger)
 
     # --- 交易命令 ---
     def do_order_test(self, arg):
@@ -83,9 +95,23 @@ class SOPTConsole(cmd.Cmd):
         return self.do_exit(arg)
 
     def _shutdown(self):
-        """释放资源。"""
-        # Task 7, 9 完成后补充 release 调用
-        pass
+        """释放资源：退订行情 → release MD → release Trade → 关闭日志。"""
+        if self.md_session:
+            self.md_session.unsubscribe_all()
+            self.md_session.release()
+        if self.trade_session:
+            self.trade_session.release()
+        # 关闭日志文件句柄
+        import logging
+        for h in logging.getLogger("app").handlers[:]:
+            h.close()
+            logging.getLogger("app").removeHandler(h)
+        for h in logging.getLogger("trade").handlers[:]:
+            h.close()
+            logging.getLogger("trade").removeHandler(h)
+        for h in logging.getLogger("md").handlers[:]:
+            h.close()
+            logging.getLogger("md").removeHandler(h)
 
 
 def main():
@@ -105,16 +131,34 @@ def main():
     app_logger.info("程序启动", extra={"action": "startup"})
     app_logger.info("配置加载完成", extra={"broker": config.get("SOPT_BROKER_ID")})
 
-    # 3. 连接交易前置 (Task 7 后实现)
-    # trade_session = TradeSession(config, trade_logger)
-    # trade_session.connect()
+    # 3. 连接交易前置
+    trade_session = None
+    try:
+        trade_session = TradeSession(config, trade_logger)
+        if trade_session.connect(timeout=config.get("request_timeout_seconds", 10)):
+            app_logger.info("交易前置已连接", extra={"action": "trade_connected"})
+            print("[TRADE] 交易前置连接成功")
 
-    # 4. 连接行情前置 (Task 9 后实现)
-    # md_session = MarketDataSession(config, md_logger)
-    # md_session.connect()
+            if trade_session.authenticate(timeout=config.get("request_timeout_seconds", 10)):
+                print("[TRADE] 认证成功")
+
+            if trade_session.login(timeout=config.get("request_timeout_seconds", 10)):
+                print(f"[TRADE] 交易登录成功 FrontID={trade_session._spi.front_id}")
+        else:
+            print("[TRADE] 交易前置连接超时，查询命令不可用")
+    except Exception as e:
+        app_logger.error(f"交易初始化失败: {e}", extra={"action": "trade_init_fail"})
+        print(f"[TRADE] 初始化失败: {e}")
+
+    # 4. 连接行情前置 (Task 9 后完成)
+    md_session = None
 
     # 5. 进入交互循环
-    console = SOPTConsole(config, trade_logger, md_logger, app_logger)
+    console = SOPTConsole(
+        config, trade_logger, md_logger, app_logger,
+        trade_session=trade_session,
+        md_session=md_session,
+    )
     try:
         console.cmdloop()
     except KeyboardInterrupt:
